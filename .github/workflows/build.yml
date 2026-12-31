@@ -1,4 +1,4 @@
-name: Build ImmortalWrt AX3000T U-Boot Mod
+name: Build ImmortalWrt AX3000T (Stock Layout / hanwckf U-Boot)
 
 on:
   workflow_dispatch:
@@ -19,25 +19,25 @@ permissions:
   contents: write
 
 concurrency:
-  group: ax3000t-ubootmod-${{ github.ref }}
+  group: ax3000t-stock-${{ github.ref }}
   cancel-in-progress: false
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: openwrt-25.12
   CONFIG_FILE: config/ax3000t.config
-  DEVICE_PROFILE: xiaomi_mi-router-ax3000t-ubootmod
+  DEVICE_PROFILE: xiaomi_mi-router-ax3000t
   TARGET_BIN_DIR: bin/targets/mediatek/filogic
   ENABLE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release || (github.event_name != 'workflow_dispatch' && vars.ENABLE_RELEASE == 'true') }}
 
 jobs:
   build:
-    name: Build AX3000T U-Boot Mod firmware
-    runs-on: ubuntu-24.04
+    name: Build AX3000T stock layout firmware
+    runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
       - name: Checkout build project
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -70,11 +70,11 @@ jobs:
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "Cloned $REPO_URL ($REPO_BRANCH) at $COMMIT"
 
-      - name: Validate AX3000T U-Boot Mod profile and layout
+      - name: Validate AX3000T stock layout profile and partitions
         run: bash scripts/check-source.sh immortalwrt
 
       - name: Cache OpenWrt download cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: immortalwrt/dl
           key: immortalwrt-dl-${{ env.REPO_BRANCH }}-${{ steps.source.outputs.commit }}
@@ -140,7 +140,7 @@ jobs:
           fi
 
           {
-            echo "ImmortalWrt AX3000T U-Boot Mod Build Information"
+            echo "ImmortalWrt AX3000T Stock Layout Build Information"
             echo "=================================================="
             echo "Build time (UTC): ${BUILD_TIME}"
             echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -150,7 +150,7 @@ jobs:
             echo "Source commit date: ${COMMIT_DATE}"
             echo "Source commit subject: ${COMMIT_SUBJECT}"
             echo "Device profile: ${DEVICE_PROFILE}"
-            echo "Device variant: Xiaomi Mi Router AX3000T (OpenWrt U-Boot layout)"
+            echo "Device variant: Xiaomi Mi Router AX3000T (stock layout; hanwckf U-Boot default layout)"
             echo "Kernel version: ${KERNEL_VERSION}"
             echo "Final config: ax3000t.config"
             echo ""
@@ -172,7 +172,7 @@ jobs:
           )
 
           {
-            echo "### ImmortalWrt AX3000T U-Boot Mod build"
+            echo "### ImmortalWrt AX3000T Stock Layout build"
             echo ""
             echo "- Source: \`immortalwrt/immortalwrt\` \`${REPO_BRANCH}\` @ \`${COMMIT}\`"
             echo "- Kernel: \`${KERNEL_VERSION}\`"
@@ -188,16 +188,16 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: immortalwrt-ax3000t-ubootmod-r${{ github.run_number }}
+          name: immortalwrt-ax3000t-stock-r${{ github.run_number }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload build failure logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-failure-logs-r${{ github.run_number }}
           path: |
@@ -214,30 +214,33 @@ jobs:
         run: |
           set -euo pipefail
           RELEASE_DATE="$(date -u +%Y%m%d)"
-          TAG="ax3000t-ubootmod-${RELEASE_DATE}-r${GITHUB_RUN_NUMBER}"
-          TITLE="ImmortalWrt AX3000T U-Boot Mod ${RELEASE_DATE} (build ${GITHUB_RUN_NUMBER})"
+          TAG="ax3000t-stock-${RELEASE_DATE}-r${GITHUB_RUN_NUMBER}"
+          TITLE="ImmortalWrt AX3000T Stock Layout ${RELEASE_DATE} (build ${GITHUB_RUN_NUMBER})"
           cat > release-notes.md <<EOF
-          ## ImmortalWrt for Xiaomi Mi Router AX3000T (U-Boot Mod)
+          ## ImmortalWrt for Xiaomi Mi Router AX3000T (stock layout / hanwckf U-Boot)
 
           - Source: [immortalwrt/immortalwrt](https://github.com/immortalwrt/immortalwrt) branch \`${REPO_BRANCH}\`
           - Commit: \`${SOURCE_COMMIT}\`
           - Kernel: \`${KERNEL_VERSION}\`
-          - Device profile: \`${DEVICE_PROFILE}\` (Xiaomi Mi Router AX3000T, OpenWrt U-Boot layout)
+          - Device profile: \`${DEVICE_PROFILE}\` (Xiaomi Mi Router AX3000T, stock layout)
+          - Target layout: hanwckf multi-layout U-Boot \`default\` layout (\`ubi_kernel\` + \`ubi\`)
           - Built at: ${BUILD_TIME}
 
           ### Assets
 
-          - \`*-squashfs-sysupgrade.itb\`: normal sysupgrade image for the AX3000T V1 U-Boot Mod layout.
-          - \`*-initramfs-recovery.itb\` and \`*-initramfs-factory.ubi\`: recovery/initramfs images produced by the same device profile.
+          - \`*-squashfs-sysupgrade.bin\`: normal persistent sysupgrade image for the stock/default layout.
+          - \`*-initramfs-factory.ubi\`: initramfs factory UBI image for the stock/default layout.
+          - \`*-initramfs-kernel.bin\`: initramfs kernel image for the stock/default layout.
           - \`SHA256SUMS\`: verify all downloaded files with \`sha256sum -c SHA256SUMS\`.
           - \`ax3000t.config\`: final \`.config\` used for this build.
           - \`build-info.txt\`: source, kernel and build environment details.
 
           ### Important
 
-          - This build is ONLY for Xiaomi AX3000T V1 already using the OpenWrt U-Boot layout.
-          - Do NOT flash these images to a stock-layout device (or vice versa).
-          - \`preloader.bin\` and \`bl31-uboot.fip\` are intentionally excluded from this release.
+          - In hanwckf multi-layout U-Boot, select the \`default\` layout (NOT \`immortalwrt-112m\` or \`qwrt\`).
+          - This is NOT an OpenWrt U-Boot Mod (\`ubootmod\`) image; do not use it with official OpenWrt U-Boot.
+          - ONLY for MT7981B AX3000T v1 (RD03/RD23). RD03v2 (Qualcomm IPQ5018) is NOT supported.
+          - Bootloader files (\`preloader.bin\` / \`bl31-uboot.fip\`) are intentionally excluded and are not needed when keeping hanwckf U-Boot.
           - Verify checksums before flashing. Flashing firmware carries risk; keep a recovery path.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then

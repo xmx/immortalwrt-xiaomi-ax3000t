@@ -29,11 +29,11 @@ forbid_symbol() {
   fi
 }
 
-# Target and exact device profile.
+# Target and exact device profile (stock layout for hanwckf U-Boot default layout).
 require_symbol 'CONFIG_TARGET_mediatek=y'
 require_symbol 'CONFIG_TARGET_mediatek_filogic=y'
-require_symbol 'CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-ubootmod=y'
-forbid_symbol 'CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t=y'
+require_symbol 'CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t=y'
+forbid_symbol 'CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-ubootmod=y'
 
 # Images.
 require_symbol 'CONFIG_TARGET_ROOTFS_SQUASHFS=y'
@@ -51,6 +51,10 @@ require_symbol 'CONFIG_PACKAGE_odhcpd-ipv6only=y'
 require_symbol 'CONFIG_PACKAGE_luci=y'
 require_symbol 'CONFIG_PACKAGE_luci-ssl-openssl=y'
 require_symbol 'CONFIG_PACKAGE_luci-app-firewall=y'
+require_symbol 'CONFIG_PACKAGE_luci-theme-argon=y'
+require_symbol 'CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y'
+require_symbol 'CONFIG_PACKAGE_luci-app-ttyd=y'
+require_symbol 'CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y'
 require_symbol 'CONFIG_PACKAGE_uhttpd=y'
 require_symbol 'CONFIG_PACKAGE_px5g-openssl=y'
 require_symbol 'CONFIG_PACKAGE_libustream-openssl=y'
