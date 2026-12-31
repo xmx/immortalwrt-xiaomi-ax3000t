@@ -1,0 +1,5 @@
+# build outputs and local editor files
+artifacts/
+immortalwrt/
+release-notes.md
+.idea/

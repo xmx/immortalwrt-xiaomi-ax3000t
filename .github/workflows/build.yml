@@ -1,0 +1,248 @@
+name: Build ImmortalWrt AX3000T U-Boot Mod
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Create a GitHub Release after a successful build'
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - 'config/**'
+      - 'scripts/**'
+      - 'files/**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ax3000t-ubootmod-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REPO_URL: https://github.com/immortalwrt/immortalwrt.git
+  REPO_BRANCH: openwrt-25.12
+  CONFIG_FILE: config/ax3000t.config
+  DEVICE_PROFILE: xiaomi_mi-router-ax3000t-ubootmod
+  TARGET_BIN_DIR: bin/targets/mediatek/filogic
+  ENABLE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release || (github.event_name != 'workflow_dispatch' && vars.ENABLE_RELEASE == 'true') }}
+
+jobs:
+  build:
+    name: Build AX3000T U-Boot Mod firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build project
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential clang cpio curl device-tree-compiler \
+            file flex g++ g++-multilib gawk gcc-multilib gettext git \
+            libelf-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libssl-dev libtool patch pkgconf \
+            python3 python3-pip python3-ply python3-pyelftools python3-setuptools \
+            rsync squashfs-tools subversion swig time unzip wget xz-utils \
+            zlib1g-dev zstd
+
+      - name: Verify ImmortalWrt branch exists
+        run: |
+          set -euo pipefail
+          if ! git ls-remote --exit-code --heads "$REPO_URL" "$REPO_BRANCH" > /dev/null; then
+            echo "::error::ImmortalWrt branch '$REPO_BRANCH' was not found in $REPO_URL"
+            exit 1
+          fi
+
+      - name: Clone ImmortalWrt source
+        id: source
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --single-branch --branch "$REPO_BRANCH" "$REPO_URL" immortalwrt
+          cd immortalwrt
+          COMMIT="$(git rev-parse HEAD)"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "Cloned $REPO_URL ($REPO_BRANCH) at $COMMIT"
+
+      - name: Validate AX3000T U-Boot Mod profile and layout
+        run: bash scripts/check-source.sh immortalwrt
+
+      - name: Cache OpenWrt download cache
+        uses: actions/cache@v4
+        with:
+          path: immortalwrt/dl
+          key: immortalwrt-dl-${{ env.REPO_BRANCH }}-${{ steps.source.outputs.commit }}
+          restore-keys: |
+            immortalwrt-dl-${{ env.REPO_BRANCH }}-
+
+      - name: Update and install feeds
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Load configuration
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
+          bash "$GITHUB_WORKSPACE/scripts/custom.sh"
+          make defconfig
+          bash "$GITHUB_WORKSPACE/scripts/check-config.sh" .config
+
+      - name: Download source packages
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          if ! make download -j"$(nproc)"; then
+            echo "::warning::Parallel download failed, retrying with -j1 V=s"
+            make download -j1 V=s
+          fi
+
+      - name: Compile firmware
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      - name: Collect firmware and save build information
+        run: |
+          set -euo pipefail
+          bash scripts/collect-artifacts.sh "immortalwrt/$TARGET_BIN_DIR" artifacts
+          cp immortalwrt/.config artifacts/ax3000t.config
+
+          KERNEL_PATCHVER="$(sed -n 's/^KERNEL_PATCHVER:=//p' immortalwrt/target/linux/mediatek/Makefile)"
+          if [ -z "$KERNEL_PATCHVER" ]; then
+            echo "::error::Could not determine KERNEL_PATCHVER"
+            exit 1
+          fi
+          LINUX_VERSION_SUFFIX="$(awk -v k="LINUX_VERSION-${KERNEL_PATCHVER}" '$1 == k {print $3}' "immortalwrt/target/linux/generic/kernel-${KERNEL_PATCHVER}")"
+          KERNEL_VERSION="${KERNEL_PATCHVER}${LINUX_VERSION_SUFFIX}"
+
+          COMMIT="$(git -C immortalwrt rev-parse HEAD)"
+          COMMIT_DATE="$(git -C immortalwrt show -s --format=%cI HEAD)"
+          COMMIT_SUBJECT="$(git -C immortalwrt show -s --format=%s HEAD)"
+          BUILD_TIME="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+
+          shopt -s nullglob
+          firmware_files=(artifacts/*-mediatek-filogic-"${DEVICE_PROFILE}"-*)
+          shopt -u nullglob
+          if [ "${#firmware_files[@]}" -eq 0 ]; then
+            echo "::error::No firmware files were collected for ${DEVICE_PROFILE}"
+            exit 1
+          fi
+
+          {
+            echo "ImmortalWrt AX3000T U-Boot Mod Build Information"
+            echo "=================================================="
+            echo "Build time (UTC): ${BUILD_TIME}"
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "Source repository: https://github.com/immortalwrt/immortalwrt"
+            echo "Source branch: ${REPO_BRANCH}"
+            echo "Source commit: ${COMMIT}"
+            echo "Source commit date: ${COMMIT_DATE}"
+            echo "Source commit subject: ${COMMIT_SUBJECT}"
+            echo "Device profile: ${DEVICE_PROFILE}"
+            echo "Device variant: Xiaomi Mi Router AX3000T (OpenWrt U-Boot layout)"
+            echo "Kernel version: ${KERNEL_VERSION}"
+            echo "Final config: ax3000t.config"
+            echo ""
+            echo "Firmware files:"
+            for f in "${firmware_files[@]}"; do
+              echo "  - $(basename "$f")"
+            done
+          } > artifacts/build-info.txt
+
+          firmware_names=()
+          for f in "${firmware_files[@]}"; do
+            firmware_names+=("$(basename "$f")")
+          done
+
+          (
+            cd artifacts
+            sha256sum -- "${firmware_names[@]}" ax3000t.config build-info.txt > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+          {
+            echo "### ImmortalWrt AX3000T U-Boot Mod build"
+            echo ""
+            echo "- Source: \`immortalwrt/immortalwrt\` \`${REPO_BRANCH}\` @ \`${COMMIT}\`"
+            echo "- Kernel: \`${KERNEL_VERSION}\`"
+            echo "- Profile: \`${DEVICE_PROFILE}\`"
+            echo "- Built at: ${BUILD_TIME}"
+            echo "- Release enabled: \`${ENABLE_RELEASE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo "KERNEL_VERSION=${KERNEL_VERSION}"
+            echo "BUILD_TIME=${BUILD_TIME}"
+            echo "SOURCE_COMMIT=${COMMIT}"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-ax3000t-ubootmod-r${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs-r${{ github.run_number }}
+          path: |
+            immortalwrt/build.log
+            immortalwrt/.config
+            artifacts/build-info.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Create GitHub Release
+        if: env.ENABLE_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_DATE="$(date -u +%Y%m%d)"
+          TAG="ax3000t-ubootmod-${RELEASE_DATE}-r${GITHUB_RUN_NUMBER}"
+          TITLE="ImmortalWrt AX3000T U-Boot Mod ${RELEASE_DATE} (build ${GITHUB_RUN_NUMBER})"
+          cat > release-notes.md <<EOF
+          ## ImmortalWrt for Xiaomi Mi Router AX3000T (U-Boot Mod)
+
+          - Source: [immortalwrt/immortalwrt](https://github.com/immortalwrt/immortalwrt) branch \`${REPO_BRANCH}\`
+          - Commit: \`${SOURCE_COMMIT}\`
+          - Kernel: \`${KERNEL_VERSION}\`
+          - Device profile: \`${DEVICE_PROFILE}\` (Xiaomi Mi Router AX3000T, OpenWrt U-Boot layout)
+          - Built at: ${BUILD_TIME}
+
+          ### Assets
+
+          - \`*-squashfs-sysupgrade.itb\`: normal sysupgrade image for the AX3000T V1 U-Boot Mod layout.
+          - \`*-initramfs-recovery.itb\` and \`*-initramfs-factory.ubi\`: recovery/initramfs images produced by the same device profile.
+          - \`SHA256SUMS\`: verify all downloaded files with \`sha256sum -c SHA256SUMS\`.
+          - \`ax3000t.config\`: final \`.config\` used for this build.
+          - \`build-info.txt\`: source, kernel and build environment details.
+
+          ### Important
+
+          - This build is ONLY for Xiaomi AX3000T V1 already using the OpenWrt U-Boot layout.
+          - Do NOT flash these images to a stock-layout device (or vice versa).
+          - \`preloader.bin\` and \`bl31-uboot.fip\` are intentionally excluded from this release.
+          - Verify checksums before flashing. Flashing firmware carries risk; keep a recovery path.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+          else
+            gh release create "$TAG" artifacts/* --title "$TITLE" --notes-file release-notes.md
+          fi
