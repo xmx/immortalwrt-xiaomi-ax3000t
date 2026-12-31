@@ -151,7 +151,24 @@ CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
 - 服务商面板选择 `SingBox` 格式订阅链接，填入 HomeProxy 的订阅设置即可
 - 不要同时启用 OpenClash/PassWall 等其他代理插件；`default` 布局可用空间有限，加入代理组件后需注意固件/overlay 空间
 
-### 3.4 基础软件包
+### 3.4 Cloudflared（Cloudflare Tunnel）
+
+已加入官方 feeds 的 Cloudflare Tunnel 客户端和 LuCI 插件：
+
+```text
+CONFIG_PACKAGE_cloudflared=y
+CONFIG_PACKAGE_luci-app-cloudflared=y
+CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn=y
+```
+
+- 用于通过 Cloudflare Tunnel / Zero Trust 暴露内网服务，不需要公网 IP 和路由器端口转发
+- 依赖 `cloudflared`、`ca-bundle`，主程序是 Go 二进制，占用空间较大
+- 在 LuCI 的 Cloudflared 页面配置 Tunnel token 或配置文件，并设置需要映射的本地服务地址
+- 需要 Cloudflare 账号和已接入 Cloudflare 的域名；Tunnel 的域名解析在 Cloudflare 侧管理
+- 与 HomeProxy 同时启用时注意 DNS 和防火墙流量走向，避免把管理流量误代理
+- 当前 `default` 布局空间有限，同时内置 HomeProxy + Cloudflared 会让固件明显变大，编译后需检查实际镜像大小和 overlay 空间
+
+### 3.5 基础软件包
 
 配置位于 `config/ax3000t.config`，仅使用官方源码和官方 feeds：
 
@@ -165,6 +182,7 @@ CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
 | DNS / DHCP | `dnsmasq-full` |
 | LuCI | `luci`、`luci-app-firewall`、`luci-theme-argon`、`luci-app-ttyd`、`luci-app-wol` |
 | 代理 | `luci-app-homeproxy`（基于 sing-box，图形化界面） |
+| 内网穿透 | `cloudflared` + `luci-app-cloudflared`（Cloudflare Tunnel） |
 | HTTPS 能力 | `luci-ssl-openssl`（提供库和证书工具，默认不开启 443） |
 | 命令行工具 | `curl`（OpenSSL 后端）、`wget-ssl`、`ca-bundle`、`htop` |
 
