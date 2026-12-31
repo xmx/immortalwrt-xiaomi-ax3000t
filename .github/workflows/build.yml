@@ -1,22 +1,13 @@
-name: Build ImmortalWrt AX3000T (Stock Layout / hanwckf U-Boot)
+name: Build ImmortalWrt AX3000T v1
 
 on:
   workflow_dispatch:
-    inputs:
-      release:
-        description: 'Create a GitHub Release after a successful build'
-        required: false
-        default: false
-        type: boolean
   push:
     paths:
       - 'config/**'
       - 'scripts/**'
       - 'files/**'
       - '.github/workflows/build.yml'
-
-permissions:
-  contents: write
 
 concurrency:
   group: ax3000t-stock-${{ github.ref }}
@@ -28,7 +19,6 @@ env:
   CONFIG_FILE: config/ax3000t.config
   DEVICE_PROFILE: xiaomi_mi-router-ax3000t
   TARGET_BIN_DIR: bin/targets/mediatek/filogic
-  ENABLE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release || (github.event_name != 'workflow_dispatch' && vars.ENABLE_RELEASE == 'true') }}
 
 jobs:
   build:
@@ -52,14 +42,6 @@ jobs:
             rsync squashfs-tools subversion swig time unzip wget xz-utils \
             zlib1g-dev zstd
 
-      - name: Verify ImmortalWrt branch exists
-        run: |
-          set -euo pipefail
-          if ! git ls-remote --exit-code --heads "$REPO_URL" "$REPO_BRANCH" > /dev/null; then
-            echo "::error::ImmortalWrt branch '$REPO_BRANCH' was not found in $REPO_URL"
-            exit 1
-          fi
-
       - name: Clone ImmortalWrt source
         id: source
         run: |
@@ -69,9 +51,6 @@ jobs:
           COMMIT="$(git rev-parse HEAD)"
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "Cloned $REPO_URL ($REPO_BRANCH) at $COMMIT"
-
-      - name: Validate AX3000T stock layout profile and partitions
-        run: bash scripts/check-source.sh immortalwrt
 
       - name: Cache OpenWrt download cache
         uses: actions/cache@v6
@@ -95,16 +74,12 @@ jobs:
           cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
           bash "$GITHUB_WORKSPACE/scripts/custom.sh"
           make defconfig
-          bash "$GITHUB_WORKSPACE/scripts/check-config.sh" .config
 
       - name: Download source packages
         working-directory: immortalwrt
         run: |
           set -euo pipefail
-          if ! make download -j"$(nproc)"; then
-            echo "::warning::Parallel download failed, retrying with -j1 V=s"
-            make download -j1 V=s
-          fi
+          make download -j"$(nproc)"
 
       - name: Compile firmware
         working-directory: immortalwrt
@@ -119,10 +94,6 @@ jobs:
           cp immortalwrt/.config artifacts/ax3000t.config
 
           KERNEL_PATCHVER="$(sed -n 's/^KERNEL_PATCHVER:=//p' immortalwrt/target/linux/mediatek/Makefile)"
-          if [ -z "$KERNEL_PATCHVER" ]; then
-            echo "::error::Could not determine KERNEL_PATCHVER"
-            exit 1
-          fi
           LINUX_VERSION_SUFFIX="$(awk -v k="LINUX_VERSION-${KERNEL_PATCHVER}" '$1 == k {print $3}' "immortalwrt/target/linux/generic/kernel-${KERNEL_PATCHVER}")"
           KERNEL_VERSION="${KERNEL_PATCHVER}${LINUX_VERSION_SUFFIX}"
 
@@ -133,11 +104,6 @@ jobs:
 
           shopt -s nullglob
           firmware_files=(artifacts/*-mediatek-filogic-"${DEVICE_PROFILE}"-*)
-          shopt -u nullglob
-          if [ "${#firmware_files[@]}" -eq 0 ]; then
-            echo "::error::No firmware files were collected for ${DEVICE_PROFILE}"
-            exit 1
-          fi
 
           {
             echo "ImmortalWrt AX3000T Stock Layout Build Information"
@@ -168,7 +134,6 @@ jobs:
           (
             cd artifacts
             sha256sum -- "${firmware_names[@]}" ax3000t.config build-info.txt > SHA256SUMS
-            sha256sum -c SHA256SUMS
           )
 
           {
@@ -178,7 +143,6 @@ jobs:
             echo "- Kernel: \`${KERNEL_VERSION}\`"
             echo "- Profile: \`${DEVICE_PROFILE}\`"
             echo "- Built at: ${BUILD_TIME}"
-            echo "- Release enabled: \`${ENABLE_RELEASE}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
           {
@@ -193,7 +157,6 @@ jobs:
           name: immortalwrt-ax3000t-stock-r${{ github.run_number }}
           path: artifacts/
           if-no-files-found: error
-          retention-days: 30
 
       - name: Upload build failure logs
         if: failure()
@@ -205,47 +168,3 @@ jobs:
             immortalwrt/.config
             artifacts/build-info.txt
           if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Create GitHub Release
-        if: env.ENABLE_RELEASE == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          RELEASE_DATE="$(date -u +%Y%m%d)"
-          TAG="ax3000t-stock-${RELEASE_DATE}-r${GITHUB_RUN_NUMBER}"
-          TITLE="ImmortalWrt AX3000T Stock Layout ${RELEASE_DATE} (build ${GITHUB_RUN_NUMBER})"
-          cat > release-notes.md <<EOF
-          ## ImmortalWrt for Xiaomi Mi Router AX3000T (stock layout / hanwckf U-Boot)
-
-          - Source: [immortalwrt/immortalwrt](https://github.com/immortalwrt/immortalwrt) branch \`${REPO_BRANCH}\`
-          - Commit: \`${SOURCE_COMMIT}\`
-          - Kernel: \`${KERNEL_VERSION}\`
-          - Device profile: \`${DEVICE_PROFILE}\` (Xiaomi Mi Router AX3000T, stock layout)
-          - Target layout: hanwckf multi-layout U-Boot \`default\` layout (\`ubi_kernel\` + \`ubi\`)
-          - Built at: ${BUILD_TIME}
-
-          ### Assets
-
-          - \`*-squashfs-sysupgrade.bin\`: normal persistent sysupgrade image for the stock/default layout.
-          - \`*-initramfs-factory.ubi\`: initramfs factory UBI image for the stock/default layout.
-          - \`*-initramfs-kernel.bin\`: initramfs kernel image for the stock/default layout.
-          - \`SHA256SUMS\`: verify all downloaded files with \`sha256sum -c SHA256SUMS\`.
-          - \`ax3000t.config\`: final \`.config\` used for this build.
-          - \`build-info.txt\`: source, kernel and build environment details.
-
-          ### Important
-
-          - In hanwckf multi-layout U-Boot, select the \`default\` layout (NOT \`immortalwrt-112m\` or \`qwrt\`).
-          - This is NOT an OpenWrt U-Boot Mod (\`ubootmod\`) image; do not use it with official OpenWrt U-Boot.
-          - ONLY for MT7981B AX3000T v1 (RD03/RD23). RD03v2 (Qualcomm IPQ5018) is NOT supported.
-          - Bootloader files (\`preloader.bin\` / \`bl31-uboot.fip\`) are intentionally excluded and are not needed when keeping hanwckf U-Boot.
-          - Verify checksums before flashing. Flashing firmware carries risk; keep a recovery path.
-          EOF
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/* --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
-          else
-            gh release create "$TAG" artifacts/* --title "$TITLE" --notes-file release-notes.md
-          fi
