@@ -52,13 +52,13 @@ jobs:
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "Cloned $REPO_URL ($REPO_BRANCH) at $COMMIT"
 
-      - name: Cache OpenWrt download cache
+      - name: Cache ccache
         uses: actions/cache@v6
         with:
-          path: immortalwrt/dl
-          key: immortalwrt-dl-${{ env.REPO_BRANCH }}-${{ steps.source.outputs.commit }}
+          path: immortalwrt/.ccache
+          key: ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-${{ steps.source.outputs.commit }}-${{ hashFiles('config/ax3000t.config') }}
           restore-keys: |
-            immortalwrt-dl-${{ env.REPO_BRANCH }}-
+            ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-
 
       - name: Update and install feeds
         working-directory: immortalwrt
@@ -86,6 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           make -j"$(nproc)" V=s 2>&1 | tee build.log
+          ./staging_dir/host/bin/ccache --show-stats
 
       - name: Collect firmware and save build information
         run: |
