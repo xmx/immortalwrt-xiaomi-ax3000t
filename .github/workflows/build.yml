@@ -56,8 +56,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: immortalwrt/.ccache
-          key: ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-${{ steps.source.outputs.commit }}-${{ hashFiles('config/ax3000t.config') }}
+          key: ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-${{ hashFiles('config/ax3000t.config') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-${{ hashFiles('config/ax3000t.config') }}-
             ccache-${{ runner.os }}-${{ env.REPO_BRANCH }}-
 
       - name: Update and install feeds
@@ -74,6 +75,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
           bash "$GITHUB_WORKSPACE/scripts/custom.sh"
           make defconfig
+          grep -qx 'CONFIG_CCACHE=y' .config
 
       - name: Download source packages
         working-directory: immortalwrt
@@ -86,7 +88,6 @@ jobs:
         run: |
           set -euo pipefail
           make -j"$(nproc)" V=s 2>&1 | tee build.log
-          ./staging_dir/host/bin/ccache --show-stats
 
       - name: Collect firmware and save build information
         run: |
