@@ -75,6 +75,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
           bash "$GITHUB_WORKSPACE/scripts/custom.sh"
           make defconfig
+          grep -qx 'CONFIG_CCACHE=y' .config
 
       - name: Download source packages
         working-directory: immortalwrt
@@ -87,7 +88,6 @@ jobs:
         run: |
           set -euo pipefail
           make -j"$(nproc)" V=s 2>&1 | tee build.log
-          ./staging_dir/host/bin/ccache --show-stats
 
       - name: Collect firmware and save build information
         run: |
